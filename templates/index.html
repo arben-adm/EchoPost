@@ -4,7 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="EchoPost">
 <meta name="theme-color" content="#09090b">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" type="image/png" href="/static/icons/favicon-64.png">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <title>EchoPost{% if current %} · {{ current.name }}{% endif %}</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');
@@ -42,6 +48,15 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 /* Channel avatar */
 .ch-avatar{width:28px;height:28px;border-radius:var(--r);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:#fff;flex-shrink:0}
 .ch-name{font-size:13px;font-weight:400;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.ch-badge{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:#fff;font-size:10px;font-weight:600;display:none;align-items:center;justify-content:center}
+.ch-badge.show{display:flex}
+.live-dot{width:6px;height:6px;border-radius:50%;background:var(--dimmer);display:inline-block;margin-left:8px;vertical-align:middle;transition:background .2s ease}
+.live-dot.on{background:var(--green)}
+.check-row{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer}
+.check-row input{width:16px;height:16px;accent-color:var(--accent)}
+.toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--surface3);border:1px solid var(--border2);color:var(--text);font-size:12px;padding:8px 14px;border-radius:8px;z-index:200;opacity:0;transition:opacity .2s ease;pointer-events:none;max-width:90vw;text-align:center}
+.toast.show{opacity:1}
 
 /* Sidebar footer */
 .sidebar-foot{padding:14px 16px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:2px}
@@ -168,7 +183,7 @@ input.fi:focus,textarea.fi:focus{border-color:var(--accent)}
 <!-- Sidebar -->
 <aside class="sidebar" id="sidebar">
   <div class="sidebar-head">
-    <div class="logo">Echo<span>Post</span></div>
+    <div class="logo">Echo<span>Post</span><span class="live-dot" id="liveDot" title="Live-Verbindung"></span></div>
   </div>
   <div class="section-label">
     Channels
@@ -180,16 +195,25 @@ input.fi:focus,textarea.fi:focus{border-color:var(--accent)}
        href="/channel/{{ ch.id }}" onclick="closeMobileSidebar()">
       <div class="ch-avatar" data-name="{{ ch.name }}">{{ ch.name[0]|upper }}</div>
       <div class="ch-name">{{ ch.name }}</div>
+      <span class="ch-badge" data-badge="{{ ch.id }}"></span>
     </a>
     {% else %}
     <div style="padding:14px 18px;font-size:12px;color:var(--dim);">Noch keine Channels.</div>
     {% endfor %}
   </div>
   <div class="sidebar-foot">
+    <button class="sfoot-btn" id="pushBtn" onclick="togglePush()" style="display:none">Benachrichtigungen aktivieren</button>
+    <button class="sfoot-btn" id="pushTestBtn" onclick="testPush()" style="display:none">Test-Benachrichtigung senden</button>
+    <div class="sfoot-btn" id="pushHint" style="display:none;cursor:default"></div>
     {% if current %}
     <button class="sfoot-btn" onclick="openEditModal()">Channel bearbeiten</button>
     <form method="post" action="/channel/{{ current.id }}/clear" onsubmit="return confirm('Chat leeren?')" style="margin:0">
       <button type="submit" class="sfoot-btn danger">Chat leeren</button>
+    </form>
+    {% endif %}
+    {% if password_active %}
+    <form method="post" action="/logout" style="margin:0">
+      <button type="submit" class="sfoot-btn">Abmelden</button>
     </form>
     {% endif %}
   </div>
@@ -219,12 +243,12 @@ input.fi:focus,textarea.fi:focus{border-color:var(--accent)}
   <div class="messages" id="messages">
     {% if messages %}
       {% for msg in messages %}
-      <div class="msg {{ msg.role }}">
+      <div class="msg {{ msg.role }}" data-id="{{ msg.id }}">
         {% if msg.role == 'assistant' %}
         <div class="msg-row">
           <div class="msg-avatar">A</div>
           <div class="msg-body">
-            <div class="msg-meta"><span>assistant</span><span class="msg-time">{{ msg.created_at[11:16] }}</span></div>
+            <div class="msg-meta"><span>assistant</span><span class="msg-time" data-ts="{{ msg.created_at }}">{{ msg.created_at[11:16] }}</span></div>
             <div class="bubble-wrap">
               <div class="bubble">{{ msg.content }}</div>
               <button class="copy-btn" onclick="copyBubble(this)" title="Kopieren">⧉</button>
@@ -235,12 +259,12 @@ input.fi:focus,textarea.fi:focus{border-color:var(--accent)}
         <div class="msg-row">
           <div class="msg-avatar" style="background:var(--red)">!</div>
           <div class="msg-body">
-            <div class="msg-meta"><span>error</span><span class="msg-time">{{ msg.created_at[11:16] }}</span></div>
+            <div class="msg-meta"><span>error</span><span class="msg-time" data-ts="{{ msg.created_at }}">{{ msg.created_at[11:16] }}</span></div>
             <div class="bubble">{{ msg.content }}</div>
           </div>
         </div>
         {% else %}
-        <div class="msg-meta"><span>ich</span><span class="msg-time">{{ msg.created_at[11:16] }}</span></div>
+        <div class="msg-meta"><span>ich</span><span class="msg-time" data-ts="{{ msg.created_at }}">{{ msg.created_at[11:16] }}</span></div>
         <div class="bubble {{ msg.msg_type if msg.role == 'user' else '' }}">{{ msg.content }}</div>
         {% endif %}
       </div>
@@ -307,6 +331,9 @@ input.fi:focus,textarea.fi:focus{border-color:var(--accent)}
           value="{% if current %}{{ request.url.scheme }}://{{ request.url.netloc }}/incoming/[ID]{% else %}Nach dem Erstellen verfügbar{% endif %}">
         <div class="form-hint">Externe Services können an diese URL POSTen</div>
       </div>
+      <div class="form-group">
+        <label class="check-row"><input type="checkbox" name="notify" value="1" checked> Push-Benachrichtigungen für diesen Channel</label>
+      </div>
       <div class="modal-actions">
         <button type="button" class="btn-secondary" onclick="closeCreateModal()">Abbrechen</button>
         <button type="submit" class="btn-primary">Erstellen</button>
@@ -339,6 +366,10 @@ input.fi:focus,textarea.fi:focus{border-color:var(--accent)}
         <input class="fi" readonly value="{{ request.url.scheme }}://{{ request.url.netloc }}/incoming/{{ current.id }}">
         <div class="form-hint">Diesen Endpunkt als Webhook-URL eintragen</div>
       </div>
+      <div class="form-group">
+        <label class="check-row"><input type="checkbox" name="notify" value="1" {% if current.notify %}checked{% endif %}> Push-Benachrichtigungen für diesen Channel</label>
+        <div class="form-hint">Kommt, wenn EchoPost gerade nicht offen ist</div>
+      </div>
       <div class="modal-actions">
         <button type="button" class="btn-danger-outline" onclick="if(confirm('Channel und alle Nachrichten löschen?')){fetch('/channel/{{ current.id }}/delete',{method:'POST',redirect:'follow'}).then(()=>window.location='/')}">Löschen</button>
         <button type="button" class="btn-secondary" onclick="closeEditModal()">Abbrechen</button>
@@ -349,8 +380,16 @@ input.fi:focus,textarea.fi:focus{border-color:var(--accent)}
 </div>
 {% endif %}
 
+<div class="toast" id="toast"></div>
+
 <script>
 const CHANNEL_ID = {{ current.id if current else 'null' }};
+const CLIENT_ID = sessionStorage.getItem('ep_client') || (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+sessionStorage.setItem('ep_client', CLIENT_ID);
+const BASE_TITLE = document.title;
+const seenIds = new Set([...document.querySelectorAll('.msg[data-id]')].map(el => Number(el.dataset.id)));
+let lastId = Math.max(0, ...seenIds);
+const unread = {};
 
 function avatarColor(name) {
   let hash = 0;
@@ -363,30 +402,53 @@ document.querySelectorAll('.ch-avatar').forEach(el => {
   el.style.background = avatarColor(el.getAttribute('data-name') || el.textContent.trim());
 });
 
+// Server stores UTC (SQLite datetime('now')); show local time
+function fmtTime(ts) {
+  if (!ts) return new Date().toLocaleTimeString('de-DE', {hour:'2-digit',minute:'2-digit'});
+  const d = new Date(ts.replace(' ', 'T') + 'Z');
+  return isNaN(d) ? ts.slice(11, 16) : d.toLocaleTimeString('de-DE', {hour:'2-digit',minute:'2-digit'});
+}
+document.querySelectorAll('.msg-time[data-ts]').forEach(el => { el.textContent = fmtTime(el.dataset.ts); });
+
+function toast(text, ms = 2500) {
+  const t = document.getElementById('toast');
+  t.textContent = text; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
 function scrollBottom() { const m = document.getElementById('messages'); if (m) m.scrollTop = m.scrollHeight; }
 scrollBottom();
 
 function autoResize(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 150) + 'px'; }
 function handleKey(e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(); } }
 
-function addMsg(role, content, type='text') {
+function addMsg(role, content, type='text', msg=null) {
   const m = document.getElementById('messages');
+  if (!m) return null;
+  if (msg && msg.id) {
+    if (seenIds.has(msg.id)) return null;
+    seenIds.add(msg.id); lastId = Math.max(lastId, msg.id);
+  }
   const empty = m.querySelector('.empty');
   if (empty) empty.remove();
-  const now = new Date();
-  const time = now.toLocaleTimeString('de-DE', {hour:'2-digit',minute:'2-digit'});
+  const time = fmtTime(msg && msg.created_at);
   const label = role === 'user' ? 'ich' : role;
   const div = document.createElement('div');
   div.className = `msg ${role}`;
+  if (msg && msg.id) div.dataset.id = msg.id;
   if (role === 'assistant') {
     div.innerHTML = `<div class="msg-row"><div class="msg-avatar">A</div><div class="msg-body"><div class="msg-meta"><span>${label}</span><span class="msg-time">${time}</span></div><div class="bubble-wrap"><div class="bubble">${escHtml(content)}</div><button class="copy-btn" onclick="copyBubble(this)" title="Kopieren">⧉</button></div></div></div>`;
   } else if (role === 'error') {
     div.innerHTML = `<div class="msg-row"><div class="msg-avatar" style="background:var(--red)">!</div><div class="msg-body"><div class="msg-meta"><span>error</span><span class="msg-time">${time}</span></div><div class="bubble">${escHtml(content)}</div></div></div>`;
   } else {
-    div.innerHTML = `<div class="msg-meta"><span>${label}</span><span class="msg-time">${time}</span></div><div class="bubble ${type || ''}">${escHtml(content)}</div>`;
+    div.innerHTML = `<div class="msg-meta"><span>${label}</span><span class="msg-time">${time}</span></div><div class="bubble ${escHtml(type || '')}">${escHtml(content)}</div>`;
   }
-  m.appendChild(div); scrollBottom(); return div;
+  const thinking = document.getElementById('thinking');
+  if (thinking && role !== 'user') m.insertBefore(div, thinking); else m.appendChild(div);
+  scrollBottom(); return div;
 }
+
+function renderMsg(msg) { return addMsg(msg.role, msg.content, msg.msg_type, msg); }
 
 function addThinking() {
   const m = document.getElementById('messages');
@@ -398,7 +460,7 @@ function addThinking() {
 }
 
 function removeThinking() { const el = document.getElementById('thinking'); if (el) el.remove(); }
-function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
 function copyBubble(btn) {
   const bubble = btn.parentElement.querySelector('.bubble');
@@ -418,6 +480,25 @@ function copyBubble(btn) {
   });
 }
 
+/* ── Requests ── */
+async function api(url, opts = {}) {
+  opts.headers = Object.assign({'X-Client-Id': CLIENT_ID}, opts.headers || {});
+  const r = await fetch(url, opts);
+  if (r.status === 401) { window.location = '/login?next=' + encodeURIComponent(location.pathname); throw new Error('Nicht angemeldet'); }
+  let data;
+  try { data = await r.json(); } catch (e) { data = {error: 'bad_response', message: `HTTP ${r.status}`}; }
+  if (!r.ok && !data.message) data.message = data.detail || `HTTP ${r.status}`;
+  return data;
+}
+
+function handleResult(data) {
+  removeThinking();
+  if (data.user_message) seenIds.add(data.user_message.id);
+  if (data.ok) { if (data.message) renderMsg(data.message); else addMsg('assistant', data.reply); }
+  else if (data.error_message) renderMsg(data.error_message);
+  else addMsg('error', data.message || 'Fehler');
+}
+
 let busy = false;
 
 async function sendText() {
@@ -427,10 +508,7 @@ async function sendText() {
   inp.value = ''; autoResize(inp); busy = true;
   addMsg('user', text, 'text'); addThinking();
   try {
-    const r = await fetch(`/channel/${CHANNEL_ID}/send`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text})});
-    const data = await r.json(); removeThinking();
-    if (data.ok) addMsg('assistant', data.reply);
-    else addMsg('error', data.message || 'Fehler');
+    handleResult(await api(`/channel/${CHANNEL_ID}/send`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text})}));
   } catch(e) { removeThinking(); addMsg('error', e.message); }
   busy = false;
 }
@@ -487,14 +565,12 @@ async function sendAudio() {
   const mime = mediaRec.mimeType || 'audio/webm';
   const ext = mime.includes('mp4') ? 'mp4' : mime.includes('ogg') ? 'ogg' : 'webm';
   const blob = new Blob(chunks, {type: mime});
-  addMsg('user', `🎙 Audio ${String(Math.floor(recSecs/60)).padStart(2,'0')}:${String(recSecs%60).padStart(2,'0')}`, 'audio');
+  const label = `🎙 Audio ${String(Math.floor(recSecs/60)).padStart(2,'0')}:${String(recSecs%60).padStart(2,'0')}`;
+  addMsg('user', label, 'audio');
   addThinking();
   try {
     const fd = new FormData(); fd.append('file', blob, `recording.${ext}`);
-    const r = await fetch(`/channel/${CHANNEL_ID}/send-audio`, {method:'POST', body:fd});
-    const data = await r.json(); removeThinking();
-    if (data.ok) addMsg('assistant', data.reply);
-    else addMsg('error', data.message || 'Fehler');
+    handleResult(await api(`/channel/${CHANNEL_ID}/send-audio?label=${encodeURIComponent(label)}`, {method:'POST', body:fd}));
   } catch(e) { removeThinking(); addMsg('error', e.message); }
   busy = false;
 }
@@ -505,13 +581,128 @@ async function uploadFile(input) {
   addMsg('user', `📎 ${file.name}`, 'file'); addThinking();
   try {
     const fd = new FormData(); fd.append('file', file, file.name);
-    const r = await fetch(`/channel/${CHANNEL_ID}/upload`, {method:'POST', body:fd});
-    const data = await r.json(); removeThinking();
-    if (data.ok) addMsg('assistant', data.reply);
-    else addMsg('error', data.message || 'Fehler');
+    handleResult(await api(`/channel/${CHANNEL_ID}/upload`, {method:'POST', body:fd}));
   } catch(e) { removeThinking(); addMsg('error', e.message); }
   busy = false;
 }
+
+/* ── Live updates (Server-Sent Events) ── */
+function updateBadges() {
+  let total = 0;
+  document.querySelectorAll('[data-badge]').forEach(el => {
+    const n = unread[el.dataset.badge] || 0; total += n;
+    el.textContent = n > 99 ? '99+' : n; el.classList.toggle('show', n > 0);
+  });
+  document.title = (total ? `(${total}) ` : '') + BASE_TITLE;
+  if (navigator.setAppBadge) { total ? navigator.setAppBadge(total).catch(()=>{}) : navigator.clearAppBadge().catch(()=>{}); }
+}
+
+async function catchUp() {
+  if (!CHANNEL_ID) return;
+  try {
+    const data = await api(`/channel/${CHANNEL_ID}/messages?after=${lastId}`);
+    (data.messages || []).forEach(renderMsg);
+  } catch (e) {}
+}
+
+let es = null, everConnected = false;
+function connectEvents() {
+  if (es) es.close();
+  es = new EventSource(`/events?client_id=${encodeURIComponent(CLIENT_ID)}`);
+  es.onopen = () => {
+    document.getElementById('liveDot').classList.add('on');
+    sendPresence();
+    if (everConnected) catchUp();  // fill the gap while we were offline
+    everConnected = true;
+  };
+  es.onerror = () => { document.getElementById('liveDot').classList.remove('on'); };
+  es.onmessage = (e) => {
+    let ev; try { ev = JSON.parse(e.data); } catch (err) { return; }
+    if (ev.type === 'message') {
+      const msg = ev.message;
+      if (msg.channel_id === CHANNEL_ID) {
+        if (ev.origin === CLIENT_ID) return;  // this tab renders its own request results
+        renderMsg(msg);
+      } else if (msg.role !== 'user') {
+        unread[msg.channel_id] = (unread[msg.channel_id] || 0) + 1; updateBadges();
+      }
+    } else if (ev.type === 'cleared' && ev.channel_id === CHANNEL_ID && !busy) {
+      location.reload();
+    }
+  };
+}
+
+function sendPresence() {
+  const body = JSON.stringify({client_id: CLIENT_ID, visible: document.visibilityState === 'visible'});
+  if (document.visibilityState === 'hidden' && navigator.sendBeacon) {
+    navigator.sendBeacon('/presence', new Blob([body], {type: 'application/json'}));
+  } else {
+    fetch('/presence', {method: 'POST', headers: {'Content-Type': 'application/json'}, body, keepalive: true}).catch(() => {});
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  sendPresence();
+  // Mobile browsers freeze background tabs; reconnect when we come back.
+  if (document.visibilityState === 'visible' && (!es || es.readyState === EventSource.CLOSED)) connectEvents();
+});
+setInterval(() => { if (document.visibilityState === 'visible') sendPresence(); }, 30000);
+connectEvents();
+updateBadges();
+
+/* ── PWA + Web Push ── */
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let swReg = null;
+
+function b64ToBytes(b64) {
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+
+async function refreshPushUI() {
+  const btn = document.getElementById('pushBtn'), test = document.getElementById('pushTestBtn'), hint = document.getElementById('pushHint');
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    if (isIOS && !isStandalone) { hint.textContent = 'Für Benachrichtigungen: Teilen → Zum Home-Bildschirm'; hint.style.display = 'block'; }
+    return;
+  }
+  const sub = swReg && await swReg.pushManager.getSubscription();
+  btn.style.display = 'block';
+  btn.textContent = sub ? 'Benachrichtigungen deaktivieren' : 'Benachrichtigungen aktivieren';
+  test.style.display = sub ? 'block' : 'none';
+  if (Notification.permission === 'denied') { btn.textContent = 'Benachrichtigungen blockiert (Browser-Einstellungen)'; btn.disabled = true; }
+}
+
+async function togglePush() {
+  if (!swReg) return;
+  try {
+    const existing = await swReg.pushManager.getSubscription();
+    if (existing) {
+      await api('/push/unsubscribe', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({endpoint: existing.endpoint})});
+      await existing.unsubscribe();
+      toast('Benachrichtigungen auf diesem Gerät deaktiviert');
+    } else {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { toast('Benachrichtigungen nicht erlaubt'); return refreshPushUI(); }
+      const {publicKey} = await api('/push/key');
+      const sub = await swReg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey)});
+      await api('/push/subscribe', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(sub.toJSON())});
+      toast('Benachrichtigungen aktiviert');
+    }
+  } catch (e) { toast('Fehler: ' + e.message, 4000); }
+  refreshPushUI();
+}
+
+async function testPush() {
+  await api('/push/test', {method:'POST'});
+  toast('Test gesendet – kommt in wenigen Sekunden');
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js', {scope: '/'})
+    .then(reg => { swReg = reg; refreshPushUI(); })
+    .catch(() => refreshPushUI());
+} else { refreshPushUI(); }
 
 function openCreateModal() { document.getElementById('createModal').classList.add('open'); }
 function closeCreateModal() { document.getElementById('createModal').classList.remove('open'); }

@@ -1,0 +1,21 @@
+# EchoPost behind a Cloudflare Tunnel, next to n8n on the same Docker network.
+# Build straight from GitHub, no clone needed:  docker compose up -d --build
+services:
+  echopost:
+    build: https://github.com/arben-adm/EchoPost.git#main
+    image: echopost:local
+    container_name: echopost
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    env_file: .env
+    environment:
+      - DB_PATH=/data/echopost.db
+      - TZ=Europe/Berlin
+    volumes:
+      - /opt/appdata/echopost:/data
+    networks:
+      - cf-tunnel   # cloudflared → http://echopost:3010, EchoPost → http://n8n:5678
+
+networks:
+  cf-tunnel:
+    external: true
